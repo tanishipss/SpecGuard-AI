@@ -4,8 +4,8 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { BrowserRouter } from 'react-router-dom'
 import './index.css'
 import App from './App.tsx'
-import { AuthProvider } from './hooks/useAuth'
-import { ToastProvider } from './hooks/useToast'
+import { AuthProvider } from './components/AuthProvider'
+import { ToastProvider } from './components/ToastProvider'
 
 const queryClient = new QueryClient()
 

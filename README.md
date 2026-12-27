@@ -275,7 +275,7 @@ The full pipeline made visible end-to-end, from the source PDFs through chunking
 | Backend | FastAPI, Pydantic v2, SQLAlchemy 2, Alembic, httpx, pytest | Typed, async-capable, testable |
 | Frontend | React 19, TypeScript, Vite, Tailwind CSS, TanStack Query | |
 | Evaluation | Custom retrieval/citation/hallucination metrics + pytest | |
-| Infra | Neon (cloud PostgreSQL + pgvector), local uvicorn/vite dev servers | No Docker/CI required for local development |
+| Infra | Neon (cloud PostgreSQL + pgvector), local uvicorn/vite dev servers | No Docker required; CI runs on GitHub Actions |
 
 ---
 
@@ -301,7 +301,7 @@ This project uses [Neon](https://neon.tech) (cloud Postgres with `pgvector` buil
 ```
 python -m venv .venv
 .venv/Scripts/activate   # or `source .venv/bin/activate` on macOS/Linux
-pip install -r requirements-dev.txt   # includes ruff; see the note below
+pip install -r requirements-dev.txt   # includes ruff; use requirements.txt for a prod-only install
 
 cp .env.example .env
 # edit .env: set GOOGLE_API_KEY, and DATABASE_URL if not using the defaults
@@ -309,8 +309,6 @@ cp .env.example .env
 alembic upgrade head
 uvicorn backend.main:app --reload
 ```
-
-> **Note:** `requirements.txt` currently fails to resolve, because `langchain-google-genai==1.0.10` requires `google-generativeai<0.8` and the app pins 0.8.3. Removing the `langchain-google-genai` line installs cleanly; only the Ragas scores in `GET /eval/run` need it.
 
 The API is now at `http://localhost:8000` (`/docs` for interactive OpenAPI docs).
 
@@ -367,7 +365,7 @@ All configured via `.env` (see `.env.example`):
 pytest tests/ -v
 ```
 
-189 tests cover chunking, retrieval fusion/reranking/evidence-gating, citation validation, the grounding validator, evaluation metrics, the evaluation service and its API. None need a live Postgres or LLM: they use fake clients and SQLite. Lint with `ruff check backend/ tests/`. Frontend: `cd frontend && npm run lint` (oxlint) and `npm run build` (`tsc -b && vite build`).
+190 tests cover chunking, retrieval fusion/reranking/evidence-gating, citation validation, the grounding validator, evaluation metrics, the evaluation service and its API. None need a live Postgres or LLM: they use fake clients and SQLite. Lint with `ruff check backend/ tests/`. Frontend: `cd frontend && npm run lint` (oxlint) and `npm run build` (`tsc -b && vite build`). GitHub Actions runs all of these on every pull request and push to `main`.
 
 ## Running the evaluation harness
 
