@@ -148,3 +148,131 @@ export class ApiError extends Error {
     this.name = 'ApiError'
   }
 }
+
+export type EvalVariant = 'basic_rag' | 'hybrid_rerank' | 'full_system'
+export type EvalMode = 'retrieval_only' | 'full'
+export type EvalRunStatus = 'pending' | 'running' | 'completed' | 'failed' | 'interrupted'
+
+export interface EvalDatasetSummary {
+  dataset_name: string
+  total_questions: number
+  labeled_questions: number
+  verified_questions: number
+}
+
+export interface EvalRunCreate {
+  name: string
+  variant: EvalVariant
+  mode: EvalMode
+}
+
+export interface RetrievalSummary {
+  hit_rates: Record<string, number> | null
+  verified_hit_rates: Record<string, number> | null
+  labeled_question_count: number
+  verified_question_count: number
+  provisional: boolean
+  recall_at_5: number | null
+  precision_at_5: number | null
+  mrr: number | null
+  verified_recall_at_5: number | null
+  verified_precision_at_5: number | null
+  verified_mrr: number | null
+}
+
+export interface GenerationSummary {
+  evaluated: number
+  answered: number
+  refused: number
+  hallucination_rate: number | null
+  citation_correctness_rate: number | null
+  refusal_accuracy: number | null
+}
+
+export interface EvalSummary {
+  cases: { total: number; ok: number; error: number }
+  retrieval: RetrievalSummary
+  generation: GenerationSummary | null
+}
+
+export interface EvalRun {
+  id: string
+  name: string
+  variant: EvalVariant
+  mode: EvalMode
+  status: EvalRunStatus
+  total_cases: number
+  completed_cases: number
+  error: string | null
+  dataset_name: string
+  dataset_hash: string
+  summary: EvalSummary | null
+  created_at: string
+  started_at: string | null
+  finished_at: string | null
+}
+
+export interface EvalCase {
+  id: string
+  question_id: string
+  question: string
+  category: string
+  release: string | null
+  status: 'ok' | 'error'
+  error: string | null
+  expected_refusal: boolean
+  refused: boolean | null
+  refusal_stage: string | null
+  citation_valid: boolean | null
+  grounding_verdict: string | null
+  gold_sections: string[]
+  labels_verified: boolean
+  hit_at: Record<string, boolean> | null
+  hallucinated: boolean | null
+}
+
+export interface EvalRunDetail extends EvalRun {
+  config: Record<string, unknown>
+  corpus_snapshot: { spec_number: string; release: string; version: string }[]
+  results: EvalCase[]
+}
+
+export interface EvalRetrievedChunk {
+  source_id: string
+  chunk_id: string
+  document_id: string
+  spec_number: string
+  release: string
+  section: string
+  section_title: string
+  page_start: number
+  page_end: number
+  content: string
+  rerank_score: number | null
+  cited?: boolean
+}
+
+export interface EvalClaim {
+  position: number
+  claim_text: string
+  cited_source_ids: string[]
+  citation_status: 'valid' | 'unknown_id' | 'uncited'
+  quote_verified: boolean | null
+  verdict: 'supported' | 'partial' | 'unsupported' | 'error'
+  supporting_source_ids: string[]
+  evidence_quote: string | null
+  rationale: string | null
+  judge_model: string
+}
+
+export interface EvalCaseDetail extends EvalCase {
+  refusal_reason: string | null
+  draft_answer: string | null
+  answer: string | null
+  retrieved: EvalRetrievedChunk[]
+  evidence_signals: { sufficient: boolean; reason: string } | null
+  retrieval_latency_ms: number | null
+  reranking_latency_ms: number | null
+  llm_latency_ms: number | null
+  claims: EvalClaim[]
+}

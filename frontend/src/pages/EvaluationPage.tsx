@@ -1,7 +1,10 @@
+import { Link } from 'react-router-dom'
+import { ProvisionalBadge } from '../components/EvalBits'
 import { AppShell } from '../components/layout/AppShell'
 import { PageShell } from '../components/layout/PageShell'
 import { LITE_EVAL_SUMMARY } from '../data/evaluation'
 import { useEvalAblation, useEvalRun } from '../hooks/useEvalRun'
+import { useEvalDataset } from '../hooks/useEvalRuns'
 
 type Tier = 'excellent' | 'attention' | 'improvement' | 'low-ranking'
 
@@ -134,6 +137,9 @@ const METRICS: { key: string; label: string; pct: number; tier: Tier; icon: keyo
   { key: 'hallucination', label: 'Hallucination Rate', pct: hallucinationPct, tier: hallucinationRateTier, icon: 'spark' },
 ]
 
+// These depend on gold_sections labels, which may not have been checked.
+const LABEL_BASED = new Set(['recall', 'mrr', 'precision_at_5', 'recall_at_5'])
+
 // The full intended dataset size — used to decide whether a metric's n is
 // "low confidence" (n < FULL_DATASET_SIZE) and should render muted rather
 // than in the normal bold metric color.
@@ -218,7 +224,7 @@ const FINDINGS: { title: string; detail: string }[] = [
 // has no dedicated pass/fail metric in the lite eval, so it's shown as a
 // neutral, informational node rather than assigned an unearned tier color.
 const PIPELINE: { label: string; detail: string; tier: Tier | null }[] = [
-  { label: 'Retrieval', detail: `Recall@5 · ${recallPct}%`, tier: recallTier },
+  { label: 'Retrieval', detail: `Recall@5 · ${recallPct}% (provisional)`, tier: recallTier },
   { label: 'Evidence Gate', detail: `Refusal · ${refusalPct}%`, tier: refusalTier },
   { label: 'Generation', detail: 'Gemini Flash Lite', tier: null },
   { label: 'Citation Validation', detail: `Correctness · ${citationPct}%`, tier: citationTier },
@@ -246,6 +252,9 @@ export function EvaluationPage() {
   const evalRun = useEvalRun()
   const evalAblation = useEvalAblation()
   const run = evalRun.data
+  const dataset = useEvalDataset()
+  // Unknown counts as unverified.
+  const labelsVerified = !!dataset.data && dataset.data.verified_questions >= dataset.data.labeled_questions
 
   return (
     <AppShell>
@@ -254,6 +263,25 @@ export function EvaluationPage() {
         description="Measure retrieval quality, grounding accuracy and citation reliability across the SpecGuard AI pipeline."
         breadcrumb="Insights  ›  Evaluation"
         kicker="Development Run"
+        actions={
+          <>
+            <Link
+              to="/evaluation/runs"
+              className="rounded-lg border border-border-strong bg-surface px-3.5 py-2 text-[13px] font-medium text-ink hover:bg-surface-2"
+            >
+              Run history
+            </Link>
+            <button
+              type="button"
+              onClick={() => void evalRun.refetch()}
+              disabled={evalRun.isFetching}
+              title="Scores seeded questions with Gemini and Ragas. This uses API quota."
+              className="rounded-lg bg-forest px-3.5 py-2 text-[13px] font-medium text-white hover:bg-forest-hover disabled:opacity-50"
+            >
+              {evalRun.isFetching ? 'Running…' : 'Run Evaluation'}
+            </button>
+          </>
+        }
       >
         {/* Barely-visible radial tint — page stays #F7F7F5, this is texture not color */}
         <div
@@ -283,7 +311,13 @@ export function EvaluationPage() {
         {/* Section label */}
         <div className="fade-in-up fade-in-up-2 mt-6">
           <p className="text-[11px] font-semibold uppercase tracking-[0.08em] text-ink-faint">Evaluation Overview</p>
-          <p className="mt-0.5 text-[12px] text-ink-muted">Latest development run</p>
+          <p className="mt-0.5 text-[12px] text-ink-muted">
+            {run
+              ? run.message
+              : evalRun.isError
+                ? `Evaluation failed: ${evalRun.error.message}`
+                : 'Live metrics are empty until you select Run Evaluation, which uses Gemini quota.'}
+          </p>
         </div>
 
         {/* Partial-run warning — deliberately loud and impossible to skim
@@ -325,8 +359,9 @@ export function EvaluationPage() {
               <p className="font-display mt-3.5 text-[32px] font-semibold leading-none tracking-[-0.035em] text-ink">
                 {m.pct}%
               </p>
-              <div className="mt-2">
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
                 <TierTag tier={m.tier} />
+                {LABEL_BASED.has(m.key) && <ProvisionalBadge />}
               </div>
 
               <MetricBar pct={m.pct} tier={m.tier} />
@@ -336,13 +371,13 @@ export function EvaluationPage() {
           {LIVE_METRIC_DEFS.map((m) => {
             const value = run?.[m.key] ?? null
             if (value === null) {
-              const note = evalRun.isLoading
-                ? 'Loading latest evaluation run…'
+              const note = evalRun.isFetching
+                ? 'Running evaluation…'
                 : evalRun.isError
                   ? "Couldn't reach the evaluation endpoint."
                   : run
                     ? 'Not yet scored for the seeded questions.'
-                    : 'Requires evaluation/seed_eval_queries.py to have been run.'
+                    : 'Not run in this session.'
               return (
                 <div
                   key={m.key}
@@ -353,7 +388,7 @@ export function EvaluationPage() {
                     <p className="mt-2 text-[12px] leading-snug text-ink-muted">{note}</p>
                   </div>
                   <span className="w-fit rounded-full border border-border-strong bg-surface px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-ink-muted">
-                    Coming soon
+                    {run ? 'No score' : 'Not run'}
                   </span>
                 </div>
               )
@@ -379,8 +414,9 @@ export function EvaluationPage() {
                 <div className="mt-3.5">
                   <MetricValue pct={pct} n={n} />
                 </div>
-                <div className="mt-2">
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
                   <TierTag tier={tier} />
+                  {LABEL_BASED.has(m.key) && !labelsVerified && <ProvisionalBadge />}
                 </div>
 
                 <MetricBar pct={pct} tier={tier} />
@@ -456,7 +492,9 @@ export function EvaluationPage() {
                   ] as const
                 ).map((row) => (
                   <tr key={row.label}>
-                    <td className="border-b border-divider py-3 text-[13px] font-medium text-ink">{row.label}</td>
+                    <td className="border-b border-divider py-3 text-[13px] font-medium text-ink">
+                      {row.label} {row.key === 'recall_at_5' && <ProvisionalBadge />}
+                    </td>
                     {evalAblation.data ? (
                       evalAblation.data.variants.map((v) => {
                         const value = v[row.key]

@@ -16,9 +16,12 @@ INSUFFICIENT_EVIDENCE_MESSAGE = (
 
 def _refusal(
     reason: str,
+    stage: str,
     message: str = INSUFFICIENT_EVIDENCE_MESSAGE,
     llm_latency_ms: int = 0,
     release_conflict_detected: bool = False,
+    draft_answer: str | None = None,
+    grounding_errored: bool = False,
 ) -> GenerationResult:
     return GenerationResult(
         answer=message,
@@ -29,6 +32,9 @@ def _refusal(
         refusal_reason=reason,
         llm_latency_ms=llm_latency_ms,
         release_conflict_detected=release_conflict_detected,
+        refusal_stage=stage,
+        draft_answer=draft_answer,
+        grounding_errored=grounding_errored,
     )
 
 
@@ -63,6 +69,7 @@ def generate_answer(retrieval_result: RetrievalResult, llm_client: LLMClient | N
     if not retrieval_result.evidence.sufficient:
         return _refusal(
             f"evidence gate: {retrieval_result.evidence.reason}",
+            "evidence_gate",
             release_conflict_detected=release_conflict_detected,
         )
 
@@ -77,6 +84,8 @@ def generate_answer(retrieval_result: RetrievalResult, llm_client: LLMClient | N
     if answer == REFUSAL_TEXT:
         return _refusal(
             "model declined: context did not support an answer",
+            "model",
+            draft_answer=answer,
             message=REFUSAL_TEXT,
             llm_latency_ms=llm_latency_ms,
             release_conflict_detected=release_conflict_detected,
@@ -86,6 +95,8 @@ def generate_answer(retrieval_result: RetrievalResult, llm_client: LLMClient | N
     if not citation_validation.valid:
         return _refusal(
             f"citation validation failed: {citation_validation.reason}",
+            "citation",
+            draft_answer=answer,
             llm_latency_ms=llm_latency_ms,
             release_conflict_detected=release_conflict_detected,
         )
@@ -94,6 +105,9 @@ def generate_answer(retrieval_result: RetrievalResult, llm_client: LLMClient | N
     if grounding_verdict.verdict != "pass":
         return _refusal(
             f"grounding validator failed: unsupported claims {grounding_verdict.unsupported_claims}",
+            "grounding",
+            draft_answer=answer,
+            grounding_errored=grounding_verdict.errored,
             llm_latency_ms=llm_latency_ms,
             release_conflict_detected=release_conflict_detected,
         )
@@ -104,6 +118,7 @@ def generate_answer(retrieval_result: RetrievalResult, llm_client: LLMClient | N
         refused=False,
         sources=_resolve_sources(citation_validation.cited_ids, chunks),
         grounding_verdict="pass",
+        draft_answer=answer,
         llm_latency_ms=llm_latency_ms,
         release_conflict_detected=release_conflict_detected,
     )

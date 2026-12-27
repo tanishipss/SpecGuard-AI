@@ -20,7 +20,9 @@ from backend.rate_limit import limiter
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-RESULTS_PATH = REPO_ROOT / "evaluation" / "results.json"
+# Under data/, which git ignores: serving a request must not rewrite the
+# committed snapshot in evaluation/results.json.
+RESULTS_PATH = REPO_ROOT / "data" / "eval_run_latest.json"
 ABLATION_RESULTS_PATH = REPO_ROOT / "evaluation" / "ablation_results.json"
 
 
@@ -209,4 +211,5 @@ def _now_iso() -> str:
 
 def _save_results(response: EvalRunResponse, path: Path | None = None) -> None:
     path = path or RESULTS_PATH
+    path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(response.model_dump(), indent=2), encoding="utf-8")

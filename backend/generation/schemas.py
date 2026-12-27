@@ -14,6 +14,10 @@ class CitationValidation:
 class GroundingVerdict:
     verdict: str  # "pass" | "fail"
     unsupported_claims: list[str] = field(default_factory=list)
+    # True when the validator itself failed (API error, unparseable reply).
+    # The verdict is still "fail" so answers are refused, but evaluation must
+    # not count this as a hallucination.
+    errored: bool = False
 
 
 @dataclass
@@ -38,3 +42,7 @@ class GenerationResult:
     refusal_reason: str | None = None
     llm_latency_ms: int = 0
     release_conflict_detected: bool = False
+    # For inspection by evaluation; never returned by the chat API.
+    refusal_stage: str | None = None  # "evidence_gate" | "model" | "citation" | "grounding"
+    draft_answer: str | None = None  # what the model wrote, even if then refused
+    grounding_errored: bool = False

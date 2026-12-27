@@ -1,3 +1,5 @@
+import pytest
+
 from backend.generation.pipeline import generate_answer
 from backend.generation.prompts import REFUSAL_TEXT
 from backend.retrieval.schemas import (
@@ -199,3 +201,35 @@ def test_release_conflict_flag_is_true_even_when_the_answer_never_mentions_it():
     assert "release" not in generation.answer.lower()
     assert "conflict" not in generation.answer.lower()
     assert generation.release_conflict_detected is True
+
+
+@pytest.mark.parametrize(
+    ("answer", "verdict", "stage"),
+    [
+        (REFUSAL_TEXT, None, "model"),
+        ("No citation here.", None, "citation"),
+        ("Claim [SRC-001].", {"verdict": "fail", "unsupported_claims": ["x"]}, "grounding"),
+        ("Claim [SRC-001].", None, None),
+    ],
+)
+def test_result_keeps_draft_and_refusal_stage_for_inspection(answer, verdict, stage):
+    result = make_retrieval_result([make_chunk("SRC-001")])
+
+    generation = generate_answer(result, llm_client=FakeClient(answer=answer, grounding_verdict=verdict))
+
+    assert generation.refusal_stage == stage
+    assert generation.draft_answer == answer
+    assert generation.grounding_errored is False
+
+
+def test_validator_failure_still_refuses_but_is_flagged_as_an_error():
+    class BrokenValidator(FakeClient):
+        def generate_json(self, prompt):
+            raise RuntimeError("429")
+
+    generation = generate_answer(
+        make_retrieval_result([make_chunk("SRC-001")]), llm_client=BrokenValidator(answer="Claim [SRC-001].")
+    )
+
+    assert generation.refused is True
+    assert generation.grounding_errored is True

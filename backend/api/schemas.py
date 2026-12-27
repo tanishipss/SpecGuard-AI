@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
@@ -236,3 +237,97 @@ class EvalRunResponse(BaseModel):
     answer_relevance: float | None
     context_relevance: float | None
     message: str
+
+
+class EvalRunCreateRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    variant: Literal["basic_rag", "hybrid_rerank", "full_system"] = "full_system"
+    # Defaults to the mode that makes no LLM calls.
+    mode: Literal["retrieval_only", "full"] = "retrieval_only"
+    question_ids: list[str] | None = Field(default=None, max_length=500)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Name cannot be empty")
+        return value.strip()
+
+
+class EvalDatasetOut(BaseModel):
+    dataset_name: str
+    total_questions: int
+    labeled_questions: int
+    verified_questions: int
+
+
+class EvalRunOut(BaseModel):
+    id: str
+    name: str
+    variant: str
+    mode: str
+    status: str
+    total_cases: int
+    completed_cases: int
+    error: str | None
+    dataset_name: str
+    dataset_hash: str
+    summary: dict | None
+    created_at: datetime
+    started_at: datetime | None
+    finished_at: datetime | None
+
+
+class EvalCaseOut(BaseModel):
+    """One row of a run's case list; the retrieved text is left to the detail."""
+
+    id: str
+    question_id: str
+    question: str
+    category: str
+    release: str | None
+    status: str
+    error: str | None
+    expected_refusal: bool
+    refused: bool | None
+    refusal_stage: str | None
+    citation_valid: bool | None
+    grounding_verdict: str | None
+    gold_sections: list[str]
+    labels_verified: bool
+    hit_at: dict[str, bool] | None
+    hallucinated: bool | None
+
+
+class EvalRunDetailOut(EvalRunOut):
+    config: dict
+    corpus_snapshot: list[dict]
+    results: list[EvalCaseOut]
+
+
+class EvalClaimOut(BaseModel):
+    position: int
+    claim_text: str
+    cited_source_ids: list[str]
+    # Deterministic checks.
+    citation_status: str
+    quote_verified: bool | None
+    # Judge model output.
+    verdict: str
+    supporting_source_ids: list[str]
+    evidence_quote: str | None
+    rationale: str | None
+    judge_model: str
+
+
+class EvalCaseDetailOut(EvalCaseOut):
+    refusal_reason: str | None
+    draft_answer: str | None
+    answer: str | None
+    retrieved: list[dict]
+    evidence_signals: dict | None
+    metrics: dict | None
+    retrieval_latency_ms: int | None
+    reranking_latency_ms: int | None
+    llm_latency_ms: int | None
+    claims: list[EvalClaimOut]

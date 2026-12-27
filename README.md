@@ -64,7 +64,8 @@ The goal is that "how do you know it's not hallucinating?" has a structural answ
 - **Release-aware retrieval** — every chunk carries its release (e.g. `Rel-17`) as first-class metadata; conflicting statements across releases are surfaced explicitly rather than silently merged.
 - **Prompt-injection defense** — retrieved document text is treated as *data*, never as instructions, even if it contains text that reads like a command.
 - **Evidence Explorer** — every answer's retrieved sources are inspectable in the UI: spec number, section, page, and the exact excerpt the model was given, with a visible "Grounded" / verification indicator.
-- **A real evaluation harness** — Recall@5, Precision@5, MRR, Citation Correctness, Refusal Accuracy, and Hallucination Rate, computed from actual runs against the actual pipeline — not hardcoded numbers.
+- **A real evaluation harness** — Hit Rate@K, Recall@5, Precision@5, MRR, Citation Correctness, Refusal Accuracy, and Hallucination Rate, computed from runs against the actual pipeline.
+- **Evaluation and evidence workbench** — saved, resumable evaluation runs, run history, per-question failure filters, a claim-by-claim evidence inspector, and a reproducible benchmark command. See [`docs/evaluation-workbench.md`](docs/evaluation-workbench.md).
 - **Full product surface** — authentication, a workspace dashboard, an Ask AI console, a browsable/searchable knowledge base with a full document reader, and an evaluation dashboard. See [Screenshots](#screenshots).
 
 ## Architecture
@@ -156,6 +157,8 @@ Chunk quality is upstream of everything else in the pipeline — a badly-split c
 
 **`queries`** — an audit log of every chat request: question, retrieved chunk IDs, rerank scores, whether evidence was judged sufficient, the generated answer, citations, grounding verdict, latency, timestamp.
 
+**`evaluation_runs`**, **`evaluation_results`**, **`claim_checks`** (migration `0005`) — each evaluation run with the dataset, corpus, configuration and commit it ran against, one result per question with the retrieved sources, and the claim verdicts.
+
 ## API reference
 
 All endpoints are under `/api/v1`. Interactive OpenAPI docs are served at `/docs` once the backend is running.
@@ -190,9 +193,17 @@ All endpoints are under `/api/v1`. Interactive OpenAPI docs are served at `/docs
 | `GET /api/v1/documents/{document_id}` | Full document detail, including section tree |
 | `GET /api/v1/documents/{document_id}/search` | Search within a single specification |
 | `GET /api/v1/eval/run` | Run the evaluation harness (`?limit=N` for a smoke run) |
+| `GET /api/v1/eval/dataset` | Dataset size and labeled/verified question counts |
+| `POST /api/v1/eval/runs` / `GET /api/v1/eval/runs` | Start a saved evaluation run / list run history |
+| `GET /api/v1/eval/runs/{run_id}` | Run summary and per-question results |
+| `GET /api/v1/eval/runs/{run_id}/results/{result_id}` | One question's answer, sources and claims |
+| `POST /api/v1/eval/runs/{run_id}/resume` | Resume an interrupted or failed run |
+| `POST /api/v1/eval/runs/{run_id}/results/{result_id}/claims` | Judge each claim against its evidence |
 | `POST /api/v1/auth/signup` / `POST /api/v1/auth/login` | Account creation / session issuance (JWT) |
 | `GET /api/v1/auth/me` | Current session's user, or 401 if not authenticated |
 | `GET /health`, `GET /health/db` | Liveness / database connectivity checks |
+
+The dataset, saved-run and claim endpoints require a signed-in user.
 
 **Error codes:** `400` invalid request · `404` unknown resource · `422` validation failure · `429` rate limit · `500` unexpected error · `503` LLM/DB unavailable. The API never returns stack traces to the client.
 
@@ -237,7 +248,7 @@ A specification reader with a live table of contents, the actual extracted docum
 <img src="Screenshots/08-document-viewer.png" width="850" alt="Document viewer">
 
 ### Evaluation
-Retrieval and grounding metrics from a real evaluation run — Recall@5, Precision@5, MRR, Citation Correctness, Hallucination Rate — plus an ablation comparison table that's honestly labeled "not yet run" rather than filled with invented numbers.
+The screenshot predates the workbench's run history and **Run Evaluation** button. Retrieval and grounding metrics from a real evaluation run — Recall@5, Precision@5, MRR, Citation Correctness, Hallucination Rate — plus an ablation comparison table that's honestly labeled "not yet run" rather than filled with invented numbers.
 
 <img src="Screenshots/09-evaluation.png" width="850" alt="Evaluation dashboard">
 
@@ -290,7 +301,7 @@ This project uses [Neon](https://neon.tech) (cloud Postgres with `pgvector` buil
 ```
 python -m venv .venv
 .venv/Scripts/activate   # or `source .venv/bin/activate` on macOS/Linux
-pip install -r requirements-dev.txt   # includes ruff; use requirements.txt for a prod-only install
+pip install -r requirements-dev.txt   # includes ruff; see the note below
 
 cp .env.example .env
 # edit .env: set GOOGLE_API_KEY, and DATABASE_URL if not using the defaults
@@ -298,6 +309,8 @@ cp .env.example .env
 alembic upgrade head
 uvicorn backend.main:app --reload
 ```
+
+> **Note:** `requirements.txt` currently fails to resolve, because `langchain-google-genai==1.0.10` requires `google-generativeai<0.8` and the app pins 0.8.3. Removing the `langchain-google-genai` line installs cleanly; only the Ragas scores in `GET /eval/run` need it.
 
 The API is now at `http://localhost:8000` (`/docs` for interactive OpenAPI docs).
 
@@ -354,7 +367,7 @@ All configured via `.env` (see `.env.example`):
 pytest tests/ -v
 ```
 
-67+ tests cover chunking, retrieval fusion/reranking/evidence-gating, citation validation, the grounding validator, and evaluation metrics — all pure-logic tests that don't require a live database or LLM (fake clients are injected). Lint with `ruff check backend/ tests/`. Frontend: `cd frontend && npm run lint` (oxlint) and `npm run build` (`tsc -b && vite build`).
+189 tests cover chunking, retrieval fusion/reranking/evidence-gating, citation validation, the grounding validator, evaluation metrics, the evaluation service and its API. None need a live Postgres or LLM: they use fake clients and SQLite. Lint with `ruff check backend/ tests/`. Frontend: `cd frontend && npm run lint` (oxlint) and `npm run build` (`tsc -b && vite build`).
 
 ## Running the evaluation harness
 
@@ -369,27 +382,42 @@ The evaluation dataset (`evaluation/dataset.json`) has 45 questions across six c
 | Out-of-scope | 10 | Expected outcome is a refusal |
 | Adversarial / misleading | 5 | Designed to tempt an incorrect confident answer |
 
-Metrics computed: **Recall@5, Precision@5, MRR** (retrieval quality), **Citation Correctness** (does the resolved SRC-ID actually support the claim?), **Refusal Accuracy**, and **Hallucination Rate** (unsupported answers ÷ total answers). Once specs are ingested:
+Metrics computed: **Hit Rate@K, Recall@5, Precision@5, MRR** (retrieval quality), **Citation Correctness** (does the resolved SRC-ID actually support the claim?), **Refusal Accuracy**, and **Hallucination Rate** (unsupported answers ÷ total answers). Once specs are ingested:
 
 ```
 curl "localhost:8000/api/v1/eval/run?limit=5"   # smoke run
 curl "localhost:8000/api/v1/eval/run"           # full 45-question run
 ```
 
-This writes `evaluation/results.json` and returns the basic-RAG → +hybrid+rerank → +full-guardrails ablation table (TRD §10) — the comparison that's meant to prove the guardrail layers matter, not just that the demo works.
+`GET /eval/run` writes its latest output to `data/eval_run_latest.json` (git-ignored) and returns the basic-RAG → +hybrid+rerank → +full-guardrails ablation table (TRD §10).
 
-`evaluation/dataset.json`'s `_meta.gold_sections_convention` explains how to populate `gold_sections` per question once you have a real ingested corpus and can manually verify relevant chunks — deliberately left empty rather than fabricated, since a wrong "ground truth" would silently corrupt every retrieval metric downstream. Until populated, `retrieval_metrics.py` skips a question's Recall@k/Precision@k/MRR contribution rather than scoring it as zero. A lightweight 10-question run's real, already-computed results are checked in at [`evaluation/lite_results.json`](evaluation/lite_results.json) — this is what the Evaluation page in the UI actually renders.
+### Saved runs and benchmarks
+
+After `alembic upgrade head`, open **Evaluation → Run history** in the app, or run:
+
+```
+python -m backend.evaluation.benchmark --repeat 2
+```
+
+The benchmark is retrieval-only by default, so it makes no Gemini calls. `--repeat 2` checks that retrieval returns the same results each time. Reports are written to `data/benchmarks/`.
+
+### Gold labels
+
+23 of the 45 questions have `gold_sections`. Seven of those are recorded as verified in [`evaluation/gold_verification.json`](evaluation/gold_verification.json), **by an AI review and not by a person**, and only existing retriever-proposed labels were confirmed. Figures that use other labels are shown as **provisional**. A review found some labels that look wrong; see [`docs/gold_label_review.md`](docs/gold_label_review.md).
+
+The Evaluation page's saved figures come from a separate 10-question run, [`evaluation/lite_results.json`](evaluation/lite_results.json).
 
 ## Repository structure
 
 ```
 SpecGuard AI/
 ├── backend/
-│   ├── api/             # FastAPI routers: auth, ingest, retrieve, chat, eval
+│   ├── api/             # FastAPI routers: auth, ingest, retrieve, chat, eval, eval runs
 │   ├── ingestion/        # PDF parsing (Docling/PyMuPDF), chunking, manifest
 │   ├── retrieval/        # dense/sparse search, RRF fusion, cross-encoder reranking
 │   ├── generation/       # prompts, LLM client, guardrail pipeline (gate → generate → validate)
 │   ├── evaluation/       # retrieval/citation/hallucination metrics, harness runner
+│   ├── alembic/          # database migrations
 │   ├── models.py         # SQLAlchemy models
 │   ├── config.py         # environment-driven settings, including gate thresholds
 │   └── main.py           # FastAPI app, router registration, CORS, rate limiting
@@ -401,13 +429,12 @@ SpecGuard AI/
 │   └── src/hooks/          # useAuth, useDocuments, useChat, …
 ├── data/                # source spec PDFs (not committed — see data/README.md)
 ├── tests/               # pytest suite (chunking, retrieval, guardrails, evaluation)
-├── evaluation/          # dataset.json (45 Qs), lite_results.json, results.json
+├── evaluation/          # dataset.json (45 Qs), gold_verification.json, saved results
 ├── docs/
 │   ├── TRD.md            # Technical Requirements Document — full design rationale
 │   ├── PRD.md            # Product Requirements Document
 │   └── adr/              # Architecture Decision Records
 ├── Screenshots/         # UI screenshots used in this README
-├── alembic/             # database migrations
 ├── .env.example
 └── requirements.txt
 ```
@@ -434,7 +461,9 @@ Condensed from [`docs/adr/`](docs/adr/) and TRD §13:
 ## Known limitations
 
 - Evidence-gate thresholds (`backend/config.py`) are explicitly-labeled placeholders pending calibration against a larger evaluation set (ADR-4).
-- The full 45-question ablation dataset's `gold_sections` are empty pending manual relevance judgments against the real ingested corpus — only the lightweight 10-question eval run has been executed and scored so far.
-- The Evaluation page's Ragas-based metrics (Faithfulness, Answer Relevance, Context Relevance) and the Basic RAG / +Hybrid Retrieval ablation variants have not been run yet; the UI honestly labels these "Coming soon" / "Not yet run" rather than showing placeholder numbers.
+- Retrieval metrics are provisional: most gold labels are unverified, and 22 of the 45 questions have none.
+- The evaluation workbench is tested with SQLite and fake models. It has not yet been run against a real Postgres, corpus or Gemini.
+- Saved runs assume a single server process. Any signed-in user can start a full run, which uses Gemini quota.
+- The full-system hallucination rate is judged by the same model that approved the answer, so treat it as optimistic.
 - DB access is synchronous (SQLAlchemy `Session`, not the async engine already configured via `DATABASE_URL_ASYNC`) — fine at this scale, but §11's "async I/O" guidance isn't fully realized.
 - A numbered call-flow step list in TS 23.501 is occasionally interpreted as a section heading by the current heading-detection logic, resulting in a Clause 3/4 title mismatch in the document explorer. This does not affect core retrieval, grounding, citation, or evidence-explorer behavior.
