@@ -12,18 +12,11 @@ OPENAI_API_KEY, since this project has no OpenAI dependency anywhere else.
 Reuses the same GOOGLE_API_KEY / GEMINI_MODEL already configured for the
 main generation pipeline (see backend/config.py).
 
-The LLM side is a minimal direct wrapper around `google.generativeai`
-(_DirectGeminiRagasLLM below) — the exact same SDK
-backend/generation/llm_client.py already uses successfully — rather than
-langchain_google_genai's ChatGoogleGenerativeAI. That was tried first, but
-langchain-google-genai==1.0.10 (the version compatible with ragas's
-langchain-core<0.3 pin) calls the underlying google-generativeai client
-with a `temperature` kwarg that this project's pinned google-generativeai
-version (0.8.3, required by the main app) doesn't accept — a real,
-reproducible TypeError confirmed via a live run against this project's
-actual database, not a hypothetical. Embeddings (only needed for Answer
-Relevance) don't hit that code path, so GoogleGenerativeAIEmbeddings is
-still used for those.
+Both the LLM and the embeddings side are minimal direct wrappers around
+`google.generativeai`, the SDK backend/generation/llm_client.py already uses.
+langchain-google-genai is not used: the 1.x line that ragas's
+langchain-core<0.3 pin allows requires google-generativeai<0.8, which cannot
+be installed next to the 0.8.3 the main app pins.
 
 Note on "Context Relevance": ragas 0.1.x removed the `context_relevancy`
 metric present in older releases. `context_precision` is the closest
@@ -40,6 +33,7 @@ import logging
 import math
 from dataclasses import dataclass
 
+from langchain_core.embeddings import Embeddings
 from langchain_core.outputs import Generation, LLMResult
 from ragas import evaluate
 from ragas.llms.base import BaseRagasLLM
@@ -57,8 +51,7 @@ class _DirectGeminiRagasLLM(BaseRagasLLM):
     """A ragas BaseRagasLLM backed directly by google.generativeai, so
     ragas's judge prompts (faithfulness, answer relevance, context
     precision) run through the exact same SDK call this project's own
-    GeminiClient already uses — sidestepping langchain-google-genai's
-    incompatible `temperature` forwarding (see module docstring).
+    GeminiClient already uses.
     """
 
     model_name: str = ""
@@ -86,13 +79,34 @@ class _DirectGeminiRagasLLM(BaseRagasLLM):
         return self.generate_text(prompt, n=n, temperature=temperature or 1e-8, stop=stop, callbacks=callbacks)
 
 
+class _DirectGeminiEmbeddings(Embeddings):
+    """LangChain-compatible embeddings for Answer Relevance, backed directly by
+    google.generativeai.
+    """
+
+    def __init__(self, model_name: str, api_key: str) -> None:
+        import google.generativeai as genai
+
+        genai.configure(api_key=api_key)
+        self._genai = genai
+        self.model_name = model_name
+
+    def _embed(self, text: str, task_type: str) -> list[float]:
+        response = self._genai.embed_content(model=self.model_name, content=text, task_type=task_type)
+        return list(response["embedding"])
+
+    def embed_documents(self, texts: list[str]) -> list[list[float]]:
+        return [self._embed(text, "retrieval_document") for text in texts]
+
+    def embed_query(self, text: str) -> list[float]:
+        return self._embed(text, "retrieval_query")
+
+
 def _build_gemini_backends():
     """Constructed lazily so importing this module never requires
     GOOGLE_API_KEY to be set (e.g. in tests) — mirrors the same lazy
     pattern backend/generation/llm_client.py uses for the main LLM client.
     """
-    from langchain_google_genai import GoogleGenerativeAIEmbeddings
-
     if not settings.google_api_key:
         raise RuntimeError(
             "GOOGLE_API_KEY is not set — run_ragas_eval needs a real Gemini "
@@ -106,10 +120,7 @@ def _build_gemini_backends():
     # this project's API key/version — confirmed live via genai.list_models()
     # filtered to embedContent support; "models/gemini-embedding-001" is
     # what's actually available.
-    embeddings = GoogleGenerativeAIEmbeddings(
-        model="models/gemini-embedding-001",
-        google_api_key=settings.google_api_key,
-    )
+    embeddings = _DirectGeminiEmbeddings("models/gemini-embedding-001", settings.google_api_key)
     return llm, embeddings
 
 

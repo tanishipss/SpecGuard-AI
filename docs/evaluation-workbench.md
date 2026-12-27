@@ -9,10 +9,6 @@ alembic upgrade head                 # adds migration 0005
 cd frontend && npm ci
 ```
 
-`requirements-dev.txt` currently fails to resolve: `langchain-google-genai==1.0.10`
-needs `google-generativeai<0.8`, but the app pins 0.8.3. Leaving the former out
-installs cleanly; only Ragas scoring in `GET /eval/run` needs it.
-
 ## Use
 
 - **App:** Evaluation → Run history. "Retrieval only" makes no LLM calls.
