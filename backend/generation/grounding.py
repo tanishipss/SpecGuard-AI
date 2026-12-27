@@ -22,13 +22,15 @@ def check_grounding(client: LLMClient, answer: str, chunks) -> GroundingVerdict:
         result = client.generate_json(prompt)
     except Exception:
         logger.exception("Grounding validator call failed or returned unparseable output")
-        return GroundingVerdict(verdict="fail", unsupported_claims=["grounding validator call failed"])
+        return GroundingVerdict(verdict="fail", unsupported_claims=["grounding validator call failed"], errored=True)
 
     verdict = result.get("verdict")
     unsupported_claims = result.get("unsupported_claims", [])
 
     if verdict not in ("pass", "fail"):
         logger.warning("Grounding validator returned unexpected verdict: %r", verdict)
-        return GroundingVerdict(verdict="fail", unsupported_claims=["unparseable verdict from grounding validator"])
+        return GroundingVerdict(
+            verdict="fail", unsupported_claims=["unparseable verdict from grounding validator"], errored=True
+        )
 
     return GroundingVerdict(verdict=verdict, unsupported_claims=unsupported_claims)

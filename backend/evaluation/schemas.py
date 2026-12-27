@@ -66,3 +66,20 @@ class EvalRunResult:
     cases: list[EvalCaseResult]
     generation_metrics: GenerationMetrics
     retrieval_metrics: RetrievalMetrics | None
+
+
+@dataclass
+class HitRateReport:
+    """Hit Rate@K together with how far its gold labels can be trusted.
+
+    `hit_rates` covers every labeled question and is provisional whenever any
+    of those labels is unverified. `verified_hit_rates` covers only verified
+    labels and is the only figure fit for a benchmark claim; it is None when
+    nothing has been verified.
+    """
+
+    hit_rates: dict[int, float] | None
+    verified_hit_rates: dict[int, float] | None
+    labeled_question_count: int
+    verified_question_count: int
+    provisional: bool

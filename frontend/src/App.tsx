@@ -5,6 +5,9 @@ import { AssistantPage } from './pages/AssistantPage'
 import { DocumentsPage } from './pages/DocumentsPage'
 import { DocumentViewerPage } from './pages/DocumentViewerPage'
 import { EvaluationPage } from './pages/EvaluationPage'
+import { EvaluationRunsPage } from './pages/EvaluationRunsPage'
+import { EvaluationRunPage } from './pages/EvaluationRunPage'
+import { EvaluationResultPage } from './pages/EvaluationResultPage'
 import { HowItWorksPage } from './pages/HowItWorksPage'
 import { LoginPage } from './pages/LoginPage'
 import { SignupPage } from './pages/SignupPage'
@@ -53,6 +56,30 @@ function App() {
         element={
           <ProtectedRoute>
             <EvaluationPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/evaluation/runs"
+        element={
+          <ProtectedRoute>
+            <EvaluationRunsPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/evaluation/runs/:runId"
+        element={
+          <ProtectedRoute>
+            <EvaluationRunPage />
+          </ProtectedRoute>
+        }
+      />
+      <Route
+        path="/evaluation/runs/:runId/results/:resultId"
+        element={
+          <ProtectedRoute>
+            <EvaluationResultPage />
           </ProtectedRoute>
         }
       />

@@ -6,6 +6,11 @@ export function useEvalRun() {
     queryKey: ['eval-run'],
     queryFn: fetchEvalRun,
     retry: false,
+    // GET /eval/run calls Gemini and Ragas, so it must only run when asked:
+    // never on page load, focus or reconnect. Call refetch() to start it.
+    enabled: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
   })
 }
 
